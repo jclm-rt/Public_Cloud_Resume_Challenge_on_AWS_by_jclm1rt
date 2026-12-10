@@ -12,6 +12,12 @@ changes.
 > deployable in your own account after replacing the parameters; the workflow is
 > kept outside `.github/workflows/` on purpose.
 
+![Cloud Resume Challenge architecture on AWS](docs/images/architecture.jpg)
+
+<sub>High-level architecture of the live deployment. The write path additionally
+requires the `x-api-key` header and is capped by the usage plan quota — see
+[Security posture](#security-posture).</sub>
+
 ## Why this one is worth 5 minutes
 
 Anyone can deploy the Cloud Resume Challenge. What is less common is being able
@@ -48,6 +54,9 @@ Read the detail: [Security review](docs/SECURITY.md) ·
 
 ## Architecture
 
+<details>
+<summary>Editable version of the diagram (Mermaid)</summary>
+
 ```mermaid
 flowchart LR
     visitor([Visitor]) --> cf[CloudFront]
@@ -65,6 +74,8 @@ flowchart LR
     slack --> slackApi([Slack])
     snsFn --> topic[[SNS]]
 ```
+
+</details>
 
 | Component | Role |
 |---|---|
