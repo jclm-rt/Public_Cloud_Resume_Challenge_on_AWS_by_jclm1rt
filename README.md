@@ -1,5 +1,13 @@
 # Cloud Resume Challenge on AWS — jclm1rt
 
+[![OpenCode](https://img.shields.io/badge/OpenCode-AI_audit-6E40C9?logo=opencode&logoColor=white)](docs/AI-WORKFLOW.md)
+[![AWS MCP](https://img.shields.io/badge/MCP-AWS-232F3E?logo=modelcontextprotocol&logoColor=white)](docs/AI-WORKFLOW.md)
+[![AWS SAM](https://img.shields.io/badge/AWS-SAM-FF9900)](#architecture)
+[![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](#architecture)
+[![DynamoDB](https://img.shields.io/badge/DynamoDB-counter-4053D6)](#architecture)
+[![pytest](https://img.shields.io/badge/pytest-6_passed-0A9EDC?logo=pytest&logoColor=white)](tests/unit)
+[![license](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
+
 A serverless resume site with a visit counter, built with AWS SAM, and — the
 part that makes it different — **audited and hardened with an AI agent connected
 to AWS through an MCP server**, using a read-only identity and human-applied
