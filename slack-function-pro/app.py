@@ -1,5 +1,6 @@
 import json
 import os
+import urllib.error
 import urllib.request
 
 import boto3
@@ -25,7 +26,7 @@ def notify(webhook_url):
         data=payload,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request) as response:
+    with urllib.request.urlopen(request, timeout=5) as response:
         if response.status != 200:
             raise RuntimeError("Slack returned HTTP {}".format(response.status))
 
@@ -33,7 +34,8 @@ def notify(webhook_url):
 def lambda_handler(event, context):
     try:
         notify(get_webhook_url())
-    except (ClientError, BotoCoreError, KeyError, ValueError) as error:
+    except (ClientError, BotoCoreError, KeyError, ValueError,
+            urllib.error.URLError) as error:
         # A notification failure must not fail the stream batch: the counter
         # update already happened and retrying it would duplicate the message.
         print("Slack notification skipped: {}".format(type(error).__name__))
