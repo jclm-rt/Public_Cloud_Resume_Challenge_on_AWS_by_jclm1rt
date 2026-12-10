@@ -8,11 +8,21 @@
     <meta name="page_type" content="np-template-header-footer-from-plugin">
     <title>Julio Cesar Lapaca Martinez</title>
     <script>
-      fetch('https://api.juliocesarlapaca.com/put')
-          .then(() => fetch('https://api.juliocesarlapaca.com/get'))
+      // Showcase placeholder: replace these two values with your own API
+      // Gateway URL and API key to make the counter live. Nothing in this
+      // repository talks to AWS as committed.
+      const API_BASE = 'https://YOUR_API_ID.execute-api.us-east-1.amazonaws.com/Prod';
+      const API_KEY = 'REPLACE_WITH_YOUR_API_KEY';
+
+      fetch(API_BASE + '/put', { method: 'POST', headers: { 'x-api-key': API_KEY } })
+          .then(() => fetch(API_BASE + '/get'))
           .then(response => response.json())
           .then((data) => {
               document.getElementById('replaceme').innerText = data.count
+          })
+          .catch(() => {
+              // Without a deployed API the page must still render.
+              document.getElementById('replaceme').innerText = '0'
           })
     </script>
     <link rel="stylesheet" href="nicepage.css" media="screen">
@@ -231,12 +241,6 @@
             <h2 class="u-align-left u-custom-font u-font-open-sans u-text u-text-palette-1-base u-text-13"> Education</h2>
             <p class="u-align-left u-custom-font u-text u-text-palette-1-base u-text-14"><i>Bachellor Degree in Network and Telecommunications Engineering from the Private University of Santa Cruz (UPSA).</i>
             </p>
-            <a href="files/RESUMEJULIOCESARLAPACA.pdf" class="u-active-palette-1-base u-btn u-btn-round u-button-style u-file-link u-hover-palette-1-base u-palette-3-base u-radius-8 u-text-active-white u-text-body-alt-color u-text-hover-white u-btn-1" target="_blank">Download cv&nbsp;&nbsp;<span class="u-icon u-icon-1"><svg class="u-svg-content" viewBox="0 0 512 512" x="0px" y="0px" style="width: 1em; height: 1em;"><g><g><path d="M382.56,233.376C379.968,227.648,374.272,224,368,224h-64V16c0-8.832-7.168-16-16-16h-64c-8.832,0-16,7.168-16,16v208h-64    c-6.272,0-11.968,3.68-14.56,9.376c-2.624,5.728-1.6,12.416,2.528,17.152l112,128c3.04,3.488,7.424,5.472,12.032,5.472    c4.608,0,8.992-2.016,12.032-5.472l112-128C384.192,245.824,385.152,239.104,382.56,233.376z"></path>
-</g>
-</g><g><g><path d="M432,352v96H80v-96H16v128c0,17.696,14.336,32,32,32h416c17.696,0,32-14.304,32-32V352H432z"></path>
-</g>
-</g></svg><img></span>
-            </a>
           </div>
         </div>
         <div class="u-container-style u-expanded-width-md u-expanded-width-sm u-expanded-width-xs u-group u-palette-1-base u-shape-rectangle u-group-2">

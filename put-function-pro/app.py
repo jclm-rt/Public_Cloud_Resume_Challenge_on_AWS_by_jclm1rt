@@ -1,44 +1,29 @@
-import json
-import boto3
-# import requests
+import os
 
-dynamodb = boto3.resource('dynamodb')
-table = dynamodb.Table('cloud-resume-challenge-jclm1rt-pro')
+import boto3
+
+dynamodb = boto3.resource("dynamodb")
+table = dynamodb.Table(os.environ.get("TABLE_NAME", "cloud-resume-visits"))
+ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "https://resume.example.com")
+
 
 def lambda_handler(event, context):
-    key={
-        'ID':'visitas'
-    }
-    dbresponse = table.get_item(Key=key)
-    item=dbresponse['Item']
-    print(item)
-    record_count = dbresponse['Item']['cantidad']
-    record_count = record_count + 1
-    item = {
-        'ID':'visitas',
-        'cantidad': record_count
-    }
-    dbresponse = table.put_item(Item=item)
+    # Atomic increment: safe under concurrent writes and creates the counter
+    # attribute when the item does not exist yet. A read-then-write would lose
+    # visits and raise KeyError on a fresh table.
+    table.update_item(
+        Key={"ID": "visitas"},
+        UpdateExpression="SET cantidad = if_not_exists(cantidad, :zero) + :one",
+        ExpressionAttributeValues={":zero": 0, ":one": 1},
+        ReturnValues="UPDATED_NEW",
+    )
     return {
         "isBase64Encoded": False,
         "statusCode": 200,
-        "headers": {"Access-Control-Allow-Origin": "https://resume.juliocesarlapaca.com",
-                    "Access-Control-Allow-Methods": "*",
-                    "Access-Control-Allow-Headers": "*",
-                    "authorizationToken": "abc123"},
-        "body": "cantidad de visitantes incrementada correctamente"
+        "headers": {
+            "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+            "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+            "Access-Control-Allow-Headers": "content-type,x-api-key",
+        },
+        "body": "visit counter incremented",
     }
-
-
-# client = boto3.client('secretsmanager')
-# response = client.get_secret_value(
-#     SecretId='prod/slack/webhook'
-# )
-# database_secrets = json.loads(response['SecretString'])
-# webhook_url = database_secrets['password']
-# data = {
-#     "text": "esta es una prueba de texto para webhook de slack"
-# }
-# headers = {'Content-Type': 'application/json'}
-# response = requests.post(webhook_url, data=json.dumps(data), headers=headers)
-

@@ -1,45 +1,49 @@
 import json
+import os
+
 import boto3
 
-print('Loading function')
-
-def lambda_handler(event, context):
-	print('------------------------')
-	print(event)
-	#1. Iteracion sobre cada registro
-	try:
-		for record in event['Records']:
-			#2. Manejo de tipo de evento
-			if record['eventName'] == 'INSERT':
-				handle_insert(record)
-			elif record['eventName'] == 'MODIFY':
-				handle_modify(record)
-			elif record['eventName'] == 'REMOVE':
-				handle_remove(record)
-		print('------------------------')
-		return "Success!"
-	except Exception as e: 
-		print(e)
-		print('------------------------')
-		return "Error"
+# The topic ARN is injected by the template. Hardcoding an account ID in the
+# source is both a portability bug and an information leak.
+TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN", "")
+NOTIFICATION = "Someone visited your website."
 
 
 def handle_insert(record):
-	print("Handling INSERT Event")
-	
+    print("Handling INSERT event")
+
+
 def handle_modify(record):
-    print("Handling MODIFY Event")
-    #3. Envio de notificion
-    notification = "Esta es una notificacion de que han visitado tu pagina web."
-    client = boto3.client('sns')
-    response = client.publish (
-        TargetArn = "arn:aws:sns:us-east-1:{YOUR_ACCOUNT_ID}:AlertasVisitaWeb",
-        Message = json.dumps({'default': notification}),
-        MessageStructure = 'json')
-    print("Se proceso el evento DDBStream de modifiacion y notificacion enviada via email y sms")
-    return {'statusCode': 200,
-            'body': json.dumps(response)}
+    if not TOPIC_ARN:
+        print("SNS_TOPIC_ARN is not set, skipping notification")
+        return
+    client = boto3.client("sns")
+    response = client.publish(
+        TopicArn=TOPIC_ARN,
+        Message=json.dumps({"default": NOTIFICATION}),
+        MessageStructure="json",
+    )
+    print("MODIFY event processed, notification sent (MessageId: {})".format(
+        response.get("MessageId")
+    ))
+
 
 def handle_remove(record):
-	print("Handling REMOVE Event")
+    print("Handling REMOVE event")
 
+
+def lambda_handler(event, context):
+    handlers = {
+        "INSERT": handle_insert,
+        "MODIFY": handle_modify,
+        "REMOVE": handle_remove,
+    }
+    # Returning "Error" here would make the stream retry the whole batch and
+    # repeat the notifications. Unexpected shapes are logged instead.
+    for record in event.get("Records", []):
+        handler = handlers.get(record.get("eventName"))
+        if handler is None:
+            print("Unhandled event name: {}".format(record.get("eventName")))
+            continue
+        handler(record)
+    return "Success!"

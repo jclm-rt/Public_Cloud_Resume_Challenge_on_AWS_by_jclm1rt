@@ -1,1 +1,2 @@
-requests
+# No third-party dependencies: boto3 is provided by the Lambda runtime;
+# Slack is called with urllib from the standard library.

@@ -1,239 +1,333 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  CloudResumeChallenge-jclm1rt
+  Cloud Resume Challenge - reference implementation.
 
-  Sample SAM Template for CloudResumeChallenge-jclm1rt
+  Static resume site on S3 behind CloudFront (private bucket + Origin Access
+  Identity), a serverless visit counter with an atomic increment, an API key
+  protected write endpoint, and DynamoDB Streams fan-out to Slack and SNS.
 
-# More info about Globals: https://github.com/awslabs/serverless-application-model/blob/master/docs/globals.rst
+  Every value that identifies an account is a parameter. The defaults are
+  placeholders: this repository is a showcase and is not deployed.
+
+Parameters:
+  RootDomain:
+    Type: String
+    Default: example.com
+    Description: Root domain. The public hosted zone must already exist in Route 53.
+  SiteDomain:
+    Type: String
+    Default: resume.example.com
+    Description: Hostname of the static site (must be covered by the certificate).
+  ApiDomain:
+    Type: String
+    Default: api.example.com
+    Description: Hostname of the API (must be covered by the certificate).
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: REQUIRED. Hosted zone ID used for the certificate validation and the site record.
+  SiteBucketName:
+    Type: String
+    Default: example-cloud-resume-site
+    Description: Globally unique name for the private site bucket. Change it.
+  CloudFrontLogsBucket:
+    Type: String
+    Default: example-cloudfront-logs
+    Description: Existing bucket in us-east-1 that receives CloudFront access logs.
+  SlackSecretName:
+    Type: String
+    Default: prod/slack/webhook
+    Description: Secrets Manager secret (JSON with a SLACK_WEBHOOK_URL key) holding the Slack webhook.
+  SnsTopicName:
+    Type: String
+    Default: visits-notifications
+    Description: SNS topic that receives a message on every counter update.
+  ApiKeyValue:
+    Type: String
+    Default: REPLACE_ME_WITH_YOUR_OWN_32_CHARS
+    NoEcho: true
+    MinLength: 20
+    MaxLength: 128
+    Description: |
+      Value of the API key required by POST /put. It is embedded in the static
+      site, so treat it as public: the real abuse control is the usage plan quota.
+
 Globals:
   Function:
     Timeout: 3
-
-Parameters:
-  HostedZoneParameter:
-    Type: String
-    Description: The hosted zone for the Route53 records
-    Default: "{Your_HostedZoneParameter}"
-  DomainNameParameter:
-    Type: String
-    Description: The domain name of the site
-    Default: "juliocesarlapaca.com"
-  ApiDomainNameParameter:
-    Type: String
-    Description: The subdomain of the API
-    Default: "api.juliocesarlapaca.com"
-  ResumeWebsiteDomainName:
-    Type: String
-    Description: The subdomain of the website
-    Default: "resume.juliocesarlapaca.com"
+    Runtime: python3.13
 
 Resources:
+  # ---------------------------------------------------------------- static site
   MyProWebsite:
     Type: AWS::S3::Bucket
     Properties:
-      AccessControl: PublicRead
-      WebsiteConfiguration:
-        IndexDocument: index.html
-      BucketName: my-amazing-website-jclm1rt
+      BucketName: !Ref SiteBucketName
+      # Private bucket: nobody has public access, CloudFront reads it through OAI.
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
       Tags:
-      - Key: ambiente
-        Value: produccion
+        - Key: project
+          Value: cloud-resume-challenge
 
-  DynamoDBTablePro:
-    Type: AWS::DynamoDB::Table
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
     Properties:
-      TableName: cloud-resume-challenge-jclm1rt-pro
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: "ID"
-          AttributeType: "S"
-      KeySchema:
-        - AttributeName: "ID"
-          KeyType: "HASH"
-      StreamSpecification: 
-          StreamViewType: NEW_AND_OLD_IMAGES
-      Tags:
-      - Key: ambiente
-        Value: produccion
-
-  MyRoute53Record:
-    Type: "AWS::Route53::RecordSetGroup"
-    Properties:
-      HostedZoneId: !Ref HostedZoneParameter
-      RecordSets:
-        - Name: !Ref ResumeWebsiteDomainName
-          Type: A
-          AliasTarget:
-            HostedZoneId: Z2FDTNDATAQYW2
-            DNSName: !GetAtt MyDistribution.DomainName
-
-  MyCertificate:
-    Type: AWS::CertificateManager::Certificate
-    Properties:
-      DomainName: !Join ["", ["*.", !Ref DomainNameParameter]]
-      SubjectAlternativeNames:
-        - !Ref DomainNameParameter
-        - !Join ["", ["*.", !Ref DomainNameParameter]]
-      DomainValidationOptions:
-        - DomainName: !Ref DomainNameParameter
-          HostedZoneId:
-            Ref: HostedZoneParameter
-      ValidationMethod: DNS
+      Bucket: !Ref MyProWebsite
+      PolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Sid: AllowCloudFrontOriginAccessIdentity
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::cloudfront:user/CloudFront Origin Access Identity ${cloudfrontoriginaccessidentity}"
+            Action: s3:GetObject
+            Resource: !Sub "arn:${AWS::Partition}:s3:::${SiteBucketName}/*"
 
   cloudfrontoriginaccessidentity:
     Type: AWS::CloudFront::CloudFrontOriginAccessIdentity
     Properties:
       CloudFrontOriginAccessIdentityConfig:
-        Comment: oai-for-s3-to-cf
+        Comment: oai-for-s3-to-cloudfront
+
+  MyCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref RootDomain
+      SubjectAlternativeNames:
+        - !Sub "*.${RootDomain}"
+      DomainValidationOptions:
+        - DomainName: !Ref RootDomain
+          HostedZoneId: !Ref HostedZoneId
+      ValidationMethod: DNS
 
   MyDistribution:
-    Type: "AWS::CloudFront::Distribution"
+    Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        Aliases:
+          - !Ref SiteDomain
         ViewerCertificate:
           AcmCertificateArn: !Ref MyCertificate
           SslSupportMethod: sni-only
           MinimumProtocolVersion: TLSv1.2_2021
-        Aliases:
-          - !Ref ResumeWebsiteDomainName 
+        Origins:
+          - Id: site-origin
+            DomainName: !Sub "${SiteBucketName}.s3.${AWS::Region}.amazonaws.com"
+            S3OriginConfig:
+              OriginAccessIdentity: !Sub "origin-access-identity/cloudfront/${cloudfrontoriginaccessidentity}"
         DefaultCacheBehavior:
+          TargetOriginId: site-origin
           ViewerProtocolPolicy: redirect-to-https
-          TargetOriginId: my-amazing-website-jclm1rt.s3.us-east-1.amazonaws.com
+          AllowedMethods: [GET, HEAD]
+          ForwardedValues:
+            QueryString: false
           DefaultTTL: 0
           MinTTL: 0
           MaxTTL: 0
-          ForwardedValues:
-            QueryString: false
-        Origins:
-          - DomainName: my-amazing-website-jclm1rt.s3.us-east-1.amazonaws.com
-            Id: my-amazing-website-jclm1rt.s3.us-east-1.amazonaws.com
-            S3OriginConfig:
-              OriginAccessIdentity: !Sub 'origin-access-identity/cloudfront/${cloudfrontoriginaccessidentity}'
-        Enabled: true
-        DefaultRootObject: index.html
         Logging:
-          Bucket: jclm1rt-mylogs.s3.us-east-1.amazonaws.com
+          Bucket: !Sub "${CloudFrontLogsBucket}.s3.${AWS::Region}.amazonaws.com"
           IncludeCookies: false
-          Prefix: my-amazing-website
+          Prefix: cloud-resume
       Tags:
-        - Key: ambiente
-          Value: produccion
+        - Key: project
+          Value: cloud-resume-challenge
 
-  BucketPolicy:
-    Type: AWS::S3::BucketPolicy
+  MyRoute53Record:
+    Type: AWS::Route53::RecordSetGroup
     Properties:
-      PolicyDocument:
-        Id: MyPolicy
-        Version: 2012-10-17
-        Statement:
-          - Sid: PublicReadForGetBucketObjects
-            Effect: Allow
-            Principal: 
-              AWS: !Join [ "", ["arn:aws:iam::cloudfront:user/CloudFront Origin Access Identity ", !Ref cloudfrontoriginaccessidentity]]
-            Action: "s3:GetObject"
-            Resource: !Join
-              - ""
-              - - "arn:aws:s3:::"
-                - !Ref MyProWebsite
-                - /*
-      Bucket: !Ref MyProWebsite
+      HostedZoneId: !Ref HostedZoneId
+      RecordSets:
+        - Name: !Ref SiteDomain
+          Type: A
+          AliasTarget:
+            # Fixed, public CloudFront hosted zone ID (not account specific).
+            HostedZoneId: Z2FDTNDATAQYW2
+            DNSName: !GetAtt MyDistribution.DomainName
 
+  # --------------------------------------------------------------------- data
+  DynamoDBTablePro:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      # Table names are unique per account and region: no global collision risk.
+      TableName: cloud-resume-visits
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: ID
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ID
+          KeyType: HASH
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      Tags:
+        - Key: project
+          Value: cloud-resume-challenge
+
+  VisitsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Ref SnsTopicName
+      DisplayName: Cloud resume visit counter
+
+  # ---------------------------------------------------------------------- api
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/${AWS::StackName}-access"
+      RetentionInDays: 90
 
   ApiGatewayProd:
     Type: AWS::Serverless::Api
     Properties:
       StageName: Prod
+      AccessLogSetting:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","method":"$context.httpMethod","path":"$context.resourcePath","status":"$context.status"}'
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingBurstLimit: 40
+          ThrottlingRateLimit: 20
+      # The browser sends x-api-key on POST, which makes the request "non simple"
+      # and triggers an OPTIONS preflight. SAM generates the mock OPTIONS methods.
+      Cors:
+        AllowOrigin: !Sub "'https://${SiteDomain}'"
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'x-api-key,content-type'"
       Domain:
-        DomainName: api.juliocesarlapaca.com
+        DomainName: !Ref ApiDomain
         CertificateArn: !Ref MyCertificate
         Route53:
-          HostedZoneName: "juliocesarlapaca.com."
+          HostedZoneName: !Sub "${RootDomain}."
 
-
- 
-  GetFunction:
-    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
+  # API key plus usage plan: the quota is the real abuse control, because the
+  # key itself is shipped inside the public HTML.
+  SiteApiKey:
+    Type: AWS::ApiGateway::ApiKey
     Properties:
-      Policies:
-        - DynamoDBCrudPolicy:
-            TableName: cloud-resume-challenge-jclm1rt-pro
+      Name: site-counter-key
+      Description: Public key embedded in the site (quota enforced, not a secret)
+      Enabled: true
+      Value: !Ref ApiKeyValue
+
+  CounterUsagePlan:
+    Type: AWS::ApiGateway::UsagePlan
+    # The stage is generated by SAM under this logical ID; without DependsOn
+    # CloudFormation may create the plan before the stage exists.
+    DependsOn: ApiGatewayProdProdStage
+    Properties:
+      UsagePlanName: counter-quota
+      Description: Hard ceiling for keyed requests to the visit counter
+      ApiStages:
+        - ApiId: !Ref ApiGatewayProd
+          Stage: Prod
+      Quota:
+        Limit: 100
+        Period: DAY
+      Throttle:
+        BurstLimit: 5
+        RateLimit: 2
+
+  CounterUsagePlanKey:
+    Type: AWS::ApiGateway::UsagePlanKey
+    Properties:
+      KeyId: !Ref SiteApiKey
+      KeyType: API_KEY
+      UsagePlanId: !Ref CounterUsagePlan
+
+  # ---------------------------------------------------------------- functions
+  GetFunction:
+    Type: AWS::Serverless::Function
+    Properties:
       CodeUri: get-function-pro/
       Handler: app.lambda_handler
-      Runtime: python3.8
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DynamoDBTablePro
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref DynamoDBTablePro
       Events:
         GetNumVisitors:
-          Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
+          Type: Api
           Properties:
             Path: /get
             Method: get
             RestApiId: !Ref ApiGatewayProd
 
-  MyAuthFunctionProd:
-    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
+  PutFunction:
+    Type: AWS::Serverless::Function
     Properties:
-      CodeUri: My-AuthFunction-Prod/
+      CodeUri: put-function-pro/
       Handler: app.lambda_handler
-      Runtime: python3.8
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref DynamoDBTablePro
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref DynamoDBTablePro
+      Events:
+        IncNumVisitors:
+          Type: Api
+          Properties:
+            Path: /put
+            Method: post
+            RestApiId: !Ref ApiGatewayProd
+            Auth:
+              # Writing state must not be anonymous. GET /get stays public.
+              ApiKeyRequired: true
 
   SlackFunction:
-    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
+    Type: AWS::Serverless::Function
     Properties:
-      Policies:
-        - DynamoDBStreamReadPolicy:
-            TableName: !GetAtt DynamoDBTablePro.Arn
-            StreamName: !GetAtt DynamoDBTablePro.StreamArn
-        - AWSSecretsManagerGetSecretValuePolicy:
-            SecretArn: arn:aws:secretsmanager:us-east-1:{Your_AWS_Account_ID}:secret:prod/slack/webhook-flSZPS
       CodeUri: slack-function-pro/
       Handler: app.lambda_handler
-      Runtime: python3.8
+      Policies:
+        - DynamoDBStreamReadPolicy:
+            TableName: !Ref DynamoDBTablePro
+            StreamName: !GetAtt DynamoDBTablePro.StreamArn
+        - AWSSecretsManagerGetSecretValuePolicy:
+            # Secrets Manager appends a random suffix to the ARN, hence the *.
+            SecretArn: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SlackSecretName}-*"
+      Environment:
+        Variables:
+          SLACK_SECRET_NAME: !Ref SlackSecretName
       Events:
         DDBEvent:
           Type: DynamoDB
           Properties:
-            Stream: 
-              !GetAtt DynamoDBTablePro.StreamArn   # This must be the name of a DynamoDB table declared in the same template file
+            Stream: !GetAtt DynamoDBTablePro.StreamArn
             StartingPosition: TRIM_HORIZON
             BatchSize: 10
             Enabled: true
 
-  PutFunction:
-    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
-    Properties:
-      Policies:
-        - DynamoDBCrudPolicy:
-            TableName: cloud-resume-challenge-jclm1rt-pro
-      CodeUri: put-function-pro/
-      Handler: app.lambda_handler
-      Runtime: python3.8
-      Events:
-        IncNumVisitors:
-          Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
-          Properties:
-            Path: /put
-            Method: get
-            RestApiId: !Ref ApiGatewayProd
-              
-
   DDBEventProcesorFunction:
-    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
+    Type: AWS::Serverless::Function
     Properties:
-      Policies:
-        - DynamoDBStreamReadPolicy:
-            TableName: !GetAtt DynamoDBTablePro.Arn
-            StreamName: !GetAtt DynamoDBTablePro.StreamArn
-        - SNSCrudPolicy:
-            TopicName: arn:aws:sns:us-east-1:{Your_AWS_Account_ID}:AlertasVisitaWeb
       CodeUri: DDBEventProcesor-Function-pro/
       Handler: app.lambda_handler
-      Runtime: python3.8
+      Policies:
+        - DynamoDBStreamReadPolicy:
+            TableName: !Ref DynamoDBTablePro
+            StreamName: !GetAtt DynamoDBTablePro.StreamArn
+        - SNSCrudPolicy:
+            TopicName: !Ref VisitsTopic
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref VisitsTopic
       Events:
         DDBEvent:
           Type: DynamoDB
           Properties:
-            Stream: 
-              !GetAtt DynamoDBTablePro.StreamArn   # This must be the name of a DynamoDB table declared in the same template file
+            Stream: !GetAtt DynamoDBTablePro.StreamArn
             StartingPosition: TRIM_HORIZON
             BatchSize: 10
             Enabled: true
@@ -241,33 +335,24 @@ Resources:
         DestinationConfig:
           OnSuccess:
             Type: SNS
-            Destination: arn:aws:sns:us-east-1:{Your_AWS_Account_ID}:AlertasVisitaWeb
+            Destination: !Ref VisitsTopic
           OnFailure:
             Type: SNS
-            Destination: arn:aws:sns:us-east-1:{Your_AWS_Account_ID}:AlertasVisitaWeb
-
+            Destination: !Ref VisitsTopic
 
 Outputs:
-  # ServerlessRestApi is an implicit API created out of Events key under Serverless::Function
-  # Find out more about other implicit resources you can reference within SAM
-  # https://github.com/awslabs/serverless-application-model/blob/master/docs/internals/generated_resources.rst#api
-  GetFunctionApi:
-    Description: "API Gateway endpoint URL for Prod stage for Get function"
-    Value: !Sub "https://${ApiGatewayProd}.execute-api.${AWS::Region}.amazonaws.com/Prod/get/"
-  GetFunction:
-    Description: "GetFunction Lambda Function ARN"
-    Value: !GetAtt GetFunction.Arn
-  GetFunctionIamRole:
-    Description: "Implicit IAM Role created for Get function"
-    Value: !GetAtt GetFunctionRole.Arn
-  PutFunctionApi:
-    Description: "API Gateway endpoint URL for Prod stage for Put function"
-    Value: !Sub "https://${ApiGatewayProd}.execute-api.${AWS::Region}.amazonaws.com/Prod/put/"
-  PutFunction:
-    Description: "PutFuntion Lambda Function ARN"
-    Value: !GetAtt PutFunction.Arn
-  PutFunctionIamRole:
-    Description: "Implicit IAM Role created for Out function"
-    Value: !GetAtt PutFunctionRole.Arn
-
-
+  SiteUrl:
+    Description: Public URL of the site (after the DNS record propagates)
+    Value: !Sub "https://${SiteDomain}"
+  ApiGetUrl:
+    Description: Read endpoint
+    Value: !Sub "https://${ApiDomain}/get"
+  ApiPutUrl:
+    Description: Write endpoint (requires the x-api-key header)
+    Value: !Sub "https://${ApiDomain}/put"
+  TableName:
+    Description: DynamoDB table holding the counter
+    Value: !Ref DynamoDBTablePro
+  VisitsTopicArn:
+    Description: SNS topic notified on every counter update
+    Value: !Ref VisitsTopic
