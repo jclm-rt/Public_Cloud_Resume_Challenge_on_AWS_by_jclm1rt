@@ -117,8 +117,9 @@ python -m pytest tests/unit -v
 ```
 
 ```
-tests/unit/test_get.py ....... 3 passed
-tests/unit/test_put.py ....... 3 passed
+tests/unit/test_get.py ...  3 passed
+tests/unit/test_put.py ...  3 passed
+6 passed
 ```
 
 They cover the behaviour that actually broke in the 2022 version: atomic
