@@ -1,58 +1,42 @@
 import json
+import os
+import urllib.request
+
 import boto3
-import requests
-import base64
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
+
+# Secrets Manager appends a random suffix to the secret ARN, so the template
+# passes the logical name (without suffix) and the client resolves it.
+SECRET_NAME = os.environ.get("SLACK_SECRET_NAME", "prod/slack/webhook")
+SLACK_MESSAGE = os.environ.get("SLACK_MESSAGE", "Your serverless website was visited")
 
 
+def get_webhook_url():
+    client = boto3.client("secretsmanager")
+    response = client.get_secret_value(SecretId=SECRET_NAME)
+    # Never log the secret value: it is a bearer credential for the channel.
+    return json.loads(response["SecretString"])["SLACK_WEBHOOK_URL"]
 
-def get_secret_slack_notification():
 
-    secret_name = "prod/slack/webhook"
-    region_name = "us-east-1"
-
-    # Create a Secrets Manager client
-    session = boto3.session.Session()
-    client = session.client(
-        service_name='secretsmanager',
-        region_name=region_name
+def notify(webhook_url):
+    payload = json.dumps({"text": SLACK_MESSAGE}).encode("utf-8")
+    request = urllib.request.Request(
+        webhook_url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
     )
+    with urllib.request.urlopen(request) as response:
+        if response.status != 200:
+            raise RuntimeError("Slack returned HTTP {}".format(response.status))
 
-    get_secret_value_response = client.get_secret_value(
-            SecretId=secret_name
-        )
-    if 'SecretString' in get_secret_value_response:
-        secret = get_secret_value_response['SecretString']
-        slack_secrets = json.loads(secret)
-    else:
-        decoded_binary_secret = base64.b64decode(get_secret_value_response['SecretBinary'])
-        
-    webhook_url = slack_secrets["SLACK_WEBHOOK_URL"]
-    print(webhook_url)
-    data = {
-        "text": "Tu website serverless ha sido visitado"
-    }
-    headers = {'Content-Type': 'application/json'}
-    response = requests.post(webhook_url, data=json.dumps(data), headers=headers)
-    if response.status_code != 200:
-        raise Exception(response.status_code, response.text)
-
-#get_secret_slack_notification()
 
 def lambda_handler(event, context):
-    print("invocando funcion de slack")
-    get_secret_slack_notification()
-    return {
-        "isBase64Encoded": False,
-        "statusCode": 200,
-        "headers": {"Access-Control-Allow-Origin": "https://resume.juliocesarlapaca.com",
-                    "Access-Control-Allow-Methods": "*",
-                    "Access-Control-Allow-Headers": "*"},
-        "body": "mensaje enviado a slack"
-    }
+    try:
+        notify(get_webhook_url())
+    except (ClientError, BotoCoreError, KeyError, ValueError) as error:
+        # A notification failure must not fail the stream batch: the counter
+        # update already happened and retrying it would duplicate the message.
+        print("Slack notification skipped: {}".format(type(error).__name__))
+        return {"statusCode": 200, "body": "notification skipped"}
 
-
-
-
-
-
+    return {"statusCode": 200, "body": "notification sent"}
