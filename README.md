@@ -54,9 +54,6 @@ Read the detail: [Security review](docs/SECURITY.md) ·
 
 ## Architecture
 
-<details>
-<summary>Editable version of the diagram (Mermaid)</summary>
-
 ```mermaid
 flowchart LR
     visitor([Visitor]) --> cf[CloudFront]
@@ -74,8 +71,6 @@ flowchart LR
     slack --> slackApi([Slack])
     snsFn --> topic[[SNS]]
 ```
-
-</details>
 
 | Component | Role |
 |---|---|
